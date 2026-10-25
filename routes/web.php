@@ -1,7 +1,7 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
-use App\Http\Controllers\WhatsAppWebhookController;
+use App\Http\Controllers\WhatsAppController;
 
-Route::get('/whatsapp/webhook', [WhatsAppWebhookController::class, 'verify']);
-Route::post('/whatsapp/webhook', [WhatsAppWebhookController::class, 'handle']);
+Route::get('/whatsapp/webhook', [WhatsAppController::class, 'verifyWebhook']);
+Route::post('/whatsapp/webhook', [WhatsAppController::class, 'handleWebhook']);
