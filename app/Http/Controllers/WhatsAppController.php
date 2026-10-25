@@ -29,20 +29,19 @@ class WhatsAppController extends Controller
         $data = $request->all();
         Log::info('WhatsApp Webhook Received:', $data);
 
-        // 1. Check if this is an incoming message event
         $entry = $data['entry'][0] ?? null;
         $change = $entry['changes'][0] ?? null;
         $value = $change['value'] ?? null;
 
         if (isset($value['messages'][0])) {
             $message = $value['messages'][0];
-            $senderPhone = $message['from']; // e.g., 254712345678
+            $senderPhone = $message['from']; // e.g., 254757277149
             $messageBody = $message['text']['body'] ?? '';
             $phoneNumberId = $value['metadata']['phone_number_id'] ?? '';
 
             Log::info("Message from {$senderPhone}: {$messageBody}");
 
-            // 2. Send an automated reply back
+            // Send automated reply back
             $this->sendWhatsAppMessage($senderPhone, $phoneNumberId, "Migingo Guide received: " . $messageBody);
         }
 
@@ -51,14 +50,17 @@ class WhatsAppController extends Controller
 
     private function sendWhatsAppMessage($recipientPhone, $phoneNumberId, $text)
     {
-        $accessToken = env('WHATSAPP_TOKEN'); // Put your temporary access token in your .env file
+        $accessToken = env('WHATSAPP_TOKEN');
 
-        Http::withToken($accessToken)->post("https://graph.facebook.com/v21.0/{$phoneNumberId}/messages", [
-            'messaging_product' => 'whatsapp',
-            'to' => $recipientPhone,
-            'text' => [
-                'body' => $text
-            ],
-        ]);
+        $response = Http::withToken($accessToken)
+            ->post("https://graph.facebook.com/v21.0/{$phoneNumberId}/messages", [
+                'messaging_product' => 'whatsapp',
+                'to' => $recipientPhone,
+                'text' => [
+                    'body' => $text
+                ],
+            ]);
+
+        Log::info('WhatsApp Outbound API Response:', $response->json());
     }
 }
