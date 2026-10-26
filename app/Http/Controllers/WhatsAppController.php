@@ -2,13 +2,22 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Message;
+use App\Models\WhatsAppUser;
+use App\Services\WhatsAppBotService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 class WhatsAppController extends Controller
 {
+    protected WhatsAppBotService $botService;
+
+    public function __construct(WhatsAppBotService $botService)
+    {
+        $this->botService = $botService;
+    }
+
     public function verifyWebhook(Request $request): Response
     {
         $verifyToken = 'migingo_guide_secret_token_123';
@@ -37,7 +46,8 @@ class WhatsAppController extends Controller
             $message = $value['messages'][0];
             $senderPhone = $message['from']; // e.g., 254757277149
             $messageBody = $message['text']['body'] ?? '';
-            
+            $profileName = $value['contacts'][0]['profile']['name'] ?? 'User';
+
             // Automatically use your Phone Number ID (with fallback protection)
             $incomingId = $value['metadata']['phone_number_id'] ?? '';
             $phoneNumberId = (empty($incomingId) || $incomingId === 'YOUR_META_PHONE_NUMBER_ID') 
@@ -46,39 +56,30 @@ class WhatsAppController extends Controller
 
             Log::info("Message from {$senderPhone}: {$messageBody}");
 
-            // Send template reply back for sandbox compatibility
-            $this->sendWhatsAppMessage($senderPhone, $phoneNumberId);
+            // 1. Find or create user record in SQLite
+            $user = WhatsAppUser::firstOrCreate(
+                ['phone_number' => $senderPhone],
+                [
+                    'name' => $profileName,
+                    'current_state' => 'WELCOME',
+                    'last_active_at' => now(),
+                ]
+            );
+
+            $user->update(['last_active_at' => now()]);
+
+            // 2. Save incoming message entry
+            Message::create([
+                'whats_app_user_id' => $user->id,
+                'direction' => 'inbound',
+                'body' => $messageBody,
+                'status' => 'received',
+            ]);
+
+            // 3. Delegate message to WhatsAppBotService to handle restaurant logic & replies
+            $this->botService->handleIncomingMessage($user, $messageBody, $phoneNumberId);
         }
 
         return response()->json(['status' => 'success'], 200);
-    }
-
-    private function sendWhatsAppMessage($recipientPhone, $phoneNumberId)
-    {
-        // Sanitize recipient phone number (remove + or leading zeros for 254)
-        $cleanPhone = preg_replace('/[^0-9]/', '', $recipientPhone);
-        if (str_starts_with($cleanPhone, '2540')) {
-            $cleanPhone = '254' . substr($cleanPhone, 4);
-        }
-
-        $accessToken = env('WHATSAPP_TOKEN');
-
-        Log::info('Sending WhatsApp template message to sanitized number:', ['phone' => $cleanPhone]);
-
-        // Using Meta's built-in sandbox-approved 'hello_world' template
-        $response = Http::withToken($accessToken)
-            ->post("https://graph.facebook.com/v21.0/{$phoneNumberId}/messages", [
-                'messaging_product' => 'whatsapp',
-                'to' => $cleanPhone,
-                'type' => 'template',
-                'template' => [
-                    'name' => 'hello_world',
-                    'language' => [
-                        'code' => 'en_US'
-                    ]
-                ],
-            ]);
-
-        Log::info('WhatsApp Outbound API Response:', $response->json());
     }
 }
