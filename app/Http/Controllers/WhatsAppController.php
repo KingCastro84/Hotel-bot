@@ -46,14 +46,14 @@ class WhatsAppController extends Controller
 
             Log::info("Message from {$senderPhone}: {$messageBody}");
 
-            // Send automated reply back
-            $this->sendWhatsAppMessage($senderPhone, $phoneNumberId, "Migingo Guide received: " . $messageBody);
+            // Send template reply back for sandbox compatibility
+            $this->sendWhatsAppMessage($senderPhone, $phoneNumberId);
         }
 
         return response()->json(['status' => 'success'], 200);
     }
 
-    private function sendWhatsAppMessage($recipientPhone, $phoneNumberId, $text)
+    private function sendWhatsAppMessage($recipientPhone, $phoneNumberId)
     {
         // Sanitize recipient phone number (remove + or leading zeros for 254)
         $cleanPhone = preg_replace('/[^0-9]/', '', $recipientPhone);
@@ -63,14 +63,19 @@ class WhatsAppController extends Controller
 
         $accessToken = env('WHATSAPP_TOKEN');
 
-        Log::info('Sending WhatsApp message to sanitized number:', ['phone' => $cleanPhone]);
+        Log::info('Sending WhatsApp template message to sanitized number:', ['phone' => $cleanPhone]);
 
+        // Using Meta's built-in sandbox-approved 'hello_world' template
         $response = Http::withToken($accessToken)
             ->post("https://graph.facebook.com/v21.0/{$phoneNumberId}/messages", [
                 'messaging_product' => 'whatsapp',
                 'to' => $cleanPhone,
-                'text' => [
-                    'body' => $text
+                'type' => 'template',
+                'template' => [
+                    'name' => 'hello_world',
+                    'language' => [
+                        'code' => 'en_US'
+                    ]
                 ],
             ]);
 
