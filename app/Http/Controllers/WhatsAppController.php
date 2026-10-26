@@ -37,7 +37,12 @@ class WhatsAppController extends Controller
             $message = $value['messages'][0];
             $senderPhone = $message['from']; // e.g., 254757277149
             $messageBody = $message['text']['body'] ?? '';
-            $phoneNumberId = $value['metadata']['phone_number_id'] ?? '';
+            
+            // Automatically use your Phone Number ID (with fallback protection)
+            $incomingId = $value['metadata']['phone_number_id'] ?? '';
+            $phoneNumberId = (empty($incomingId) || $incomingId === 'YOUR_META_PHONE_NUMBER_ID') 
+                ? '1412812195246859' 
+                : $incomingId;
 
             Log::info("Message from {$senderPhone}: {$messageBody}");
 
