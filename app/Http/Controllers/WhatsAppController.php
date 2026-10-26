@@ -55,19 +55,20 @@ class WhatsAppController extends Controller
 
     private function sendWhatsAppMessage($recipientPhone, $phoneNumberId, $text)
     {
+        // Sanitize recipient phone number (remove + or leading zeros for 254)
+        $cleanPhone = preg_replace('/[^0-9]/', '', $recipientPhone);
+        if (str_starts_with($cleanPhone, '2540')) {
+            $cleanPhone = '254' . substr($cleanPhone, 4);
+        }
+
         $accessToken = env('WHATSAPP_TOKEN');
 
-        // Log token info to diagnose OAuthException (Code 190)
-        Log::info('Debugging Token:', [
-            'is_null' => is_null($accessToken),
-            'length' => strlen($accessToken ?? ''),
-            'preview' => substr($accessToken ?? '', 0, 10) . '...'
-        ]);
+        Log::info('Sending WhatsApp message to sanitized number:', ['phone' => $cleanPhone]);
 
         $response = Http::withToken($accessToken)
             ->post("https://graph.facebook.com/v21.0/{$phoneNumberId}/messages", [
                 'messaging_product' => 'whatsapp',
-                'to' => $recipientPhone,
+                'to' => $cleanPhone,
                 'text' => [
                     'body' => $text
                 ],
