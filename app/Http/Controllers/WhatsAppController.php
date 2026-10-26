@@ -57,6 +57,13 @@ class WhatsAppController extends Controller
     {
         $accessToken = env('WHATSAPP_TOKEN');
 
+        // Log token info to diagnose OAuthException (Code 190)
+        Log::info('Debugging Token:', [
+            'is_null' => is_null($accessToken),
+            'length' => strlen($accessToken ?? ''),
+            'preview' => substr($accessToken ?? '', 0, 10) . '...'
+        ]);
+
         $response = Http::withToken($accessToken)
             ->post("https://graph.facebook.com/v21.0/{$phoneNumberId}/messages", [
                 'messaging_product' => 'whatsapp',
