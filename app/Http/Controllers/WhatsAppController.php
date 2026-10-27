@@ -121,28 +121,28 @@ class WhatsAppController extends Controller
                     "Reply with *HELP* at any time.";
 
             case '1':
-                return "📍 *Migingo Guide - Local Attractions*\n\n" .
+                return " *Migingo Guide - Local Attractions*\n\n" .
                     "1. Migingo Island Cultural Tour\n" .
                     "2. Lake Victoria Boat Rides & Fishing\n" .
                     "3. Sunset View Points\n\n" .
                     "Reply *MENU* to return to the main menu.";
 
             case '2':
-                return "🏨 *Migingo Guide - Dining & Lodging*\n\n" .
+                return " *Migingo Guide - Dining & Lodging*\n\n" .
                     "1. Island Breeze Resort\n" .
                     "2. Fisherman's Haven Eatery\n" .
                     "3. Lake View Guest House\n\n" .
                     "Reply *MENU* to return to the main menu.";
 
             case '3':
-                return "⛵ *Migingo Guide - Transport*\n\n" .
+                return " *Migingo Guide - Transport*\n\n" .
                     "Daily water taxi boats run between 7:00 AM and 6:00 PM.\n" .
                     "Ensure life jackets are worn during transit.\n\n" .
                     "Reply *MENU* to return to the main menu.";
 
             case '4':
             case 'help':
-                return "📞 *Customer Support*\n\n" .
+                return " *Customer Support*\n\n" .
                     "For urgent inquiries, reach out directly at support@migingoguide.com or call +254 700 000 000.\n\n" .
                     "Reply *MENU* to start over.";
 
