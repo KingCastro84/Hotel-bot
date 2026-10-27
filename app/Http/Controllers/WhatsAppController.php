@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Models\Message;
 use App\Models\WhatsAppUser;
+use App\Models\Attraction;
+use App\Models\Hotel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -59,12 +61,12 @@ class WhatsAppController extends Controller
 
         Log::info("Message from {$senderPhone}: {$rawMessageBody}");
 
-        // 2. Find or create user record in SQLite
+        // 2. Find or update user record in SQLite
         $user = WhatsAppUser::firstOrCreate(
             ['phone_number' => $senderPhone],
             [
                 'name' => $profileName,
-                'current_state' => 'WELCOME',
+                'current_state' => 'MAIN_MENU',
                 'last_active_at' => now(),
             ]
         );
@@ -79,8 +81,8 @@ class WhatsAppController extends Controller
             'status' => 'received',
         ]);
 
-        // 4. Process bot menu response logic
-        $replyText = $this->generateBotReply($cleanInput, $profileName);
+        // 4. Process bot menu response logic with dynamic state tracking
+        $replyText = $this->generateBotReply($user, $cleanInput, $profileName);
 
         // 5. Send reply via Meta WhatsApp Cloud API
         $apiResponse = $this->sendWhatsAppMessage($senderPhone, $replyText);
@@ -97,58 +99,111 @@ class WhatsAppController extends Controller
         return response()->json([
             'status' => 'success',
             'incoming_message' => $rawMessageBody,
+            'current_state' => $user->fresh()->current_state,
             'bot_reply' => $replyText,
             'meta_api_response' => $apiResponse,
         ], 200);
     }
 
     /**
-     * Generate structured bot replies based on user input.
+     * Generate structured bot replies dynamically from database records.
      */
-    private function generateBotReply(string $input, string $name): string
+    private function generateBotReply(WhatsAppUser $user, string $input, string $name): string
     {
-        switch ($input) {
-            case 'menu':
-            case 'hi':
-            case 'hello':
-            case 'start':
-                return "👋 Hello {$name}! Welcome to *Migingo Guide*.\n\n" .
-                    "Please select an option by replying with the corresponding number:\n\n" .
-                    "1️⃣ View Local Attractions\n" .
-                    "2️⃣ Recommended Hotels & Dining\n" .
-                    "3️⃣ Transport & Travel Advice\n" .
-                    "4️⃣ Contact Support\n\n" .
-                    "Reply with *HELP* at any time.";
+        // Global override: Typing 'menu', 'start', or '0' resets the user back to MAIN_MENU
+        if (in_array($input, ['menu', 'hi', 'hello', 'start', '0'])) {
+            $user->update(['current_state' => 'MAIN_MENU']);
+            return "👋 Hello {$name}! Welcome to *Migingo Guide*.\n\n" .
+                "Please select an option by replying with the number:\n\n" .
+                "1️⃣ Local Attractions\n" .
+                "2️⃣ Hotels & Dining\n" .
+                "3️⃣ Transport & Travel Advice\n" .
+                "4️⃣ Contact Support\n\n" .
+                "Reply with *HELP* at any time.";
+        }
 
-            case '1':
-                return " *Migingo Guide - Local Attractions*\n\n" .
-                    "1. Migingo Island Cultural Tour\n" .
-                    "2. Lake Victoria Boat Rides & Fishing\n" .
-                    "3. Sunset View Points\n\n" .
-                    "Reply *MENU* to return to the main menu.";
+        // Evaluate response based on user's current conversation state
+        switch ($user->current_state) {
 
-            case '2':
-                return " *Migingo Guide - Dining & Lodging*\n\n" .
-                    "1. Island Breeze Resort\n" .
-                    "2. Fisherman's Haven Eatery\n" .
-                    "3. Lake View Guest House\n\n" .
-                    "Reply *MENU* to return to the main menu.";
+            case 'MAIN_MENU':
+                switch ($input) {
+                    case '1':
+                        $user->update(['current_state' => 'VIEWING_ATTRACTIONS']);
+                        $attractions = Attraction::all();
+                        
+                        if ($attractions->isEmpty()) {
+                            return "📍 *Migingo Guide - Local Attractions*\n\nNo attractions available at the moment.\n\nReply *MENU* to return.";
+                        }
 
-            case '3':
-                return " *Migingo Guide - Transport*\n\n" .
-                    "Daily water taxi boats run between 7:00 AM and 6:00 PM.\n" .
-                    "Ensure life jackets are worn during transit.\n\n" .
-                    "Reply *MENU* to return to the main menu.";
+                        $response = "📍 *Migingo Guide - Local attractions*\n\nSelect an item to read more:\n";
+                        foreach ($attractions as $index => $attraction) {
+                            $num = $index + 1;
+                            $response .= "{$num}️⃣ {$attraction->name}\n";
+                        }
+                        $response .= "\nReply *0* or *MENU* to return to the main menu.";
+                        return $response;
 
-            case '4':
-            case 'help':
-                return " *Customer Support*\n\n" .
-                    "For urgent inquiries, reach out directly at support@migingoguide.com or call +254 700 000 000.\n\n" .
-                    "Reply *MENU* to start over.";
+                    case '2':
+                        $user->update(['current_state' => 'VIEWING_HOTELS']);
+                        $hotels = Hotel::all();
+
+                        if ($hotels->isEmpty()) {
+                            return "🏨 *Migingo Guide - Hotels & Dining*\n\nNo hotels available at the moment.\n\nReply *MENU* to return.";
+                        }
+
+                        $response = "🏨 *Migingo Guide - Hotels & Dining*\n\nSelect an establishment to view details:\n";
+                        foreach ($hotels as $index => $hotel) {
+                            $num = $index + 1;
+                            $response .= "{$num}️⃣ {$hotel->name}\n";
+                        }
+                        $response .= "\nReply *0* or *MENU* to return to the main menu.";
+                        return $response;
+
+                    case '3':
+                        return "⛵ *Migingo Guide - Transport*\n\n" .
+                            "Daily water taxi boats run between 7:00 AM and 6:00 PM.\n" .
+                            "Ensure life jackets are worn during transit.\n\n" .
+                            "Reply *0* or *MENU* to return to the main menu.";
+
+                    case '4':
+                    case 'help':
+                        return "📞 *Customer Support*\n\n" .
+                            "Reach out directly at support@migingoguide.com or call +254 700 000 000.\n\n" .
+                            "Reply *0* or *MENU* to return to main menu.";
+
+                    default:
+                        return "Option not recognized. Please reply with 1, 2, 3, or 4, or send *MENU*.";
+                }
+
+            case 'VIEWING_ATTRACTIONS':
+                $attractions = Attraction::all();
+                $selectedIndex = (int)$input - 1;
+
+                if (isset($attractions[$selectedIndex])) {
+                    $att = $attractions[$selectedIndex];
+                    return "🏝️ *{$att->name}*\n\n" .
+                        "{$att->description}\n\n" .
+                        ($att->details ? "Details: {$att->details}\n\n" : "") .
+                        "Reply *MENU* to return to main menu.";
+                }
+                return "Invalid selection. Reply with a valid number from the list, or *MENU* to go back.";
+
+            case 'VIEWING_HOTELS':
+                $hotels = Hotel::all();
+                $selectedIndex = (int)$input - 1;
+
+                if (isset($hotels[$selectedIndex])) {
+                    $hotel = $hotels[$selectedIndex];
+                    return "🌅 *{$hotel->name}*\n\n" .
+                        "{$hotel->description}\n\n" .
+                        "Rates: {$hotel->rate}\n\n" .
+                        "Reply *MENU* to return to main menu.";
+                }
+                return "Invalid selection. Reply with a valid number from the list, or *MENU* to go back.";
 
             default:
-                return "Sorry, I didn't recognize that command. 🤔\n\n" .
-                    "Please reply with *MENU* to see available choices.";
+                $user->update(['current_state' => 'MAIN_MENU']);
+                return "Session reset. Please reply with *MENU* to view choices.";
         }
     }
 
@@ -179,7 +234,7 @@ class WhatsAppController extends Controller
         ]);
 
         $responseData = $response->json();
-        Log::info("Migingo Guide Outbound Response: ", $responseData ?? []);
+            Log::info("Migingo Guide Outbound Response: ", $responseData ?? []);
 
         return $responseData;
     }
