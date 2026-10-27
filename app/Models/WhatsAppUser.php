@@ -17,13 +17,6 @@ class WhatsAppUser extends Model
         'last_active_at',
     ];
 
-    protected function casts(): array
-    {
-        return [
-            'last_active_at' => 'datetime',
-        ];
-    }
-
     public function messages(): HasMany
     {
         return $this->hasMany(Message::class, 'whats_app_user_id');

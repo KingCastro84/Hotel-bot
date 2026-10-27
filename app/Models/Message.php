@@ -12,7 +12,7 @@ class Message extends Model
 
     protected $fillable = [
         'whats_app_user_id',
-        'wa_message_id',
+        'wamid',
         'direction',
         'body',
         'status',
