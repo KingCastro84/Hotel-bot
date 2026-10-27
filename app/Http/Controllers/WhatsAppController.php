@@ -2,240 +2,390 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Message;
-use App\Models\WhatsAppUser;
 use App\Models\Attraction;
 use App\Models\Hotel;
+use App\Models\Message;
+use App\Models\WhatsAppUser;
+use App\Services\WhatsAppCloudService;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 
 class WhatsAppController extends Controller
 {
-    /**
-     * Handle Meta Webhook Verification (GET Handshake).
-     */
-    public function verifyWebhook(Request $request)
+    private const STATE_MAIN_MENU   = 'MAIN_MENU';
+    private const STATE_ATTRACTIONS = 'VIEWING_ATTRACTIONS';
+    private const STATE_HOTELS      = 'VIEWING_HOTELS';
+
+    /** Typing any of these resets the user to the main menu from any state. */
+    private const RESET_COMMANDS = ['menu', 'hi', 'hello', 'hey', 'start', '0'];
+
+    /** After this many idle hours the next message restarts at the main menu. */
+    private const SESSION_TIMEOUT_HOURS = 6;
+
+    public function __construct(private WhatsAppCloudService $whatsApp)
     {
-        $verifyToken = env('WHATSAPP_VERIFY_TOKEN', 'migingo_secret_token');
-
-        $mode = $request->query('hub_mode');
-        $token = $request->query('hub_verify_token');
-        $challenge = $request->query('hub_challenge');
-
-        if ($mode && $token) {
-            if ($mode === 'subscribe' && $token === $verifyToken) {
-                return response($challenge, 200);
-            }
-            return response('Forbidden', 403);
-        }
-
-        return response('Bad Request', 400);
     }
 
     /**
-     * Handle Incoming WhatsApp Webhook Messages (POST Request).
+     * Meta webhook verification (GET handshake).
      */
-    public function handleWebhook(Request $request)
+    public function verifyWebhook(Request $request)
     {
-        $payload = $request->all();
+        // PHP turns "hub.mode" into "hub_mode"; accept both spellings.
+        $mode      = $request->query('hub_mode', $request->query('hub.mode'));
+        $token     = $request->query('hub_verify_token', $request->query('hub.verify_token'));
+        $challenge = $request->query('hub_challenge', $request->query('hub.challenge'));
 
-        // 1. Extract message details safely from Meta payload
-        $entry = $payload['entry'][0]['changes'][0]['value'] ?? null;
-
-        if (!$entry || !isset($entry['messages'][0])) {
-            return response()->json(['status' => 'ignored', 'reason' => 'No message found'], 200);
+        if ($mode === null || $token === null) {
+            return response('Bad Request', 400);
         }
 
-        $messageData = $entry['messages'][0];
-        $senderPhone = $messageData['from'] ?? null;
-        $rawMessageBody = $messageData['text']['body'] ?? '';
-        $profileName = $entry['contacts'][0]['profile']['name'] ?? 'Guest';
+        $expected = (string) config('services.whatsapp.verify_token');
 
-        if (!$senderPhone) {
-            return response()->json(['status' => 'error', 'message' => 'Sender phone missing'], 400);
+        if ($expected !== ''
+            && $mode === 'subscribe'
+            && hash_equals($expected, (string) $token)) {
+            return response((string) $challenge, 200)->header('Content-Type', 'text/plain');
         }
 
-        // Clean user input for command matching
-        $cleanInput = strtolower(trim($rawMessageBody));
+        return response('Forbidden', 403);
+    }
 
-        Log::info("Message from {$senderPhone}: {$rawMessageBody}");
+    /**
+     * Incoming WhatsApp messages (POST).
+     * Always answers 200 for anything that is not a genuine error, otherwise Meta keeps retrying.
+     */
+    public function handleWebhook(Request $request): JsonResponse
+    {
+        $value   = $request->input('entry.0.changes.0.value');
+        $message = is_array($value) ? ($value['messages'][0] ?? null) : null;
 
-        // 2. Find or update user record in SQLite
+        // Delivery and read receipts arrive here too; they carry no "messages" key.
+        if (! $message) {
+            return response()->json(['status' => 'ignored', 'reason' => 'No message found']);
+        }
+
+        $senderPhone = $message['from'] ?? null;
+        $waMessageId = $message['id'] ?? null;
+
+        if (! $senderPhone) {
+            Log::warning('WhatsApp webhook message without sender', ['message' => $message]);
+            return response()->json(['status' => 'ignored', 'reason' => 'Sender phone missing']);
+        }
+
+        // Meta retries deliveries; never process the same message twice.
+        if ($waMessageId && Message::where('wamid', $waMessageId)->exists()) {
+            return response()->json(['status' => 'duplicate']);
+        }
+
+        $rawBody      = $this->extractText($message);
+        $incomingName = $value['contacts'][0]['profile']['name'] ?? null;
+
         $user = WhatsAppUser::firstOrCreate(
             ['phone_number' => $senderPhone],
             [
-                'name' => $profileName,
-                'current_state' => 'MAIN_MENU',
+                'name'           => $incomingName ?? 'Guest',
+                'current_state'  => self::STATE_MAIN_MENU,
                 'last_active_at' => now(),
             ]
         );
 
-        $user->update(['last_active_at' => now()]);
+        $sessionExpired = $user->last_active_at !== null
+            && Carbon::parse($user->last_active_at)->lt(now()->subHours(self::SESSION_TIMEOUT_HOURS));
 
-        // 3. Save incoming message entry
+        $user->update(array_filter([
+            'name'           => $incomingName,
+            'last_active_at' => now(),
+        ]));
+
+        $displayName = $user->name ?: 'Guest';
+
+        try {
+            Message::create([
+                'whats_app_user_id' => $user->id,
+                'wamid'             => $waMessageId,
+                'direction'         => 'inbound',
+                'body'              => $rawBody,
+                'status'            => 'received',
+            ]);
+        } catch (UniqueConstraintViolationException) {
+            return response()->json(['status' => 'duplicate']);
+        }
+
+        // First contact or a long pause: always show the menu, whatever the user typed.
+        if ($user->wasRecentlyCreated || $sessionExpired) {
+            $user->update(['current_state' => self::STATE_MAIN_MENU]);
+            $replyText = $this->mainMenuText($displayName);
+        } elseif ($rawBody === '') {
+            $replyText = $this->lines([
+                'Sorry, I can only read text messages at the moment.',
+                '',
+                'Reply *MENU* to see the options.',
+            ]);
+        } else {
+            $replyText = $this->generateBotReply($user, $this->normalizeInput($rawBody), $displayName);
+        }
+
+        $outboundId = $this->whatsApp->sendText($senderPhone, $replyText);
+
         Message::create([
             'whats_app_user_id' => $user->id,
-            'direction' => 'inbound',
-            'body' => $rawMessageBody,
-            'status' => 'received',
+            'wamid'             => $outboundId,
+            'direction'         => 'outbound',
+            'body'              => $replyText,
+            'status'            => ! $this->whatsApp->isEnabled() ? 'not_sent' : ($outboundId ? 'sent' : 'failed'),
         ]);
 
-        // 4. Process bot menu response logic with dynamic state tracking
-        $replyText = $this->generateBotReply($user, $cleanInput, $profileName);
-
-        // 5. Send reply via Meta WhatsApp Cloud API
-        $apiResponse = $this->sendWhatsAppMessage($senderPhone, $replyText);
-
-        // 6. Save outbound message record
-        Message::create([
-            'whats_app_user_id' => $user->id,
-            'direction' => 'outbound',
-            'body' => $replyText,
-            'status' => isset($apiResponse['messages'][0]['id']) ? 'sent' : 'failed',
-        ]);
-
-        // Return instant feedback to Postman including the generated bot reply
         return response()->json([
-            'status' => 'success',
-            'incoming_message' => $rawMessageBody,
-            'current_state' => $user->fresh()->current_state,
-            'bot_reply' => $replyText,
-            'meta_api_response' => $apiResponse,
-        ], 200);
+            'status'           => 'success',
+            'incoming_message' => $rawBody,
+            'current_state'    => $user->fresh()->current_state,
+            'bot_reply'        => $replyText,
+            'wa_message_id'    => $outboundId,
+            'send_enabled'     => $this->whatsApp->isEnabled(),
+        ]);
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Input handling                                                      */
+    /* ------------------------------------------------------------------ */
+
+    /**
+     * Pull usable text out of the different Meta message types.
+     * Interactive replies (Phase 5) return the button or list row id.
+     */
+    private function extractText(array $message): string
+    {
+        return trim((string) match ($message['type'] ?? '') {
+            'text'        => $message['text']['body'] ?? '',
+            'interactive' => $message['interactive']['button_reply']['id']
+                ?? $message['interactive']['list_reply']['id']
+                ?? '',
+            'button'      => $message['button']['text'] ?? '',
+            default       => '',
+        });
     }
 
     /**
-     * Generate structured bot replies dynamically from database records.
+     * Lowercase, strip punctuation so "Hi!" and "menu." still match commands.
      */
+    private function normalizeInput(string $raw): string
+    {
+        $clean = mb_strtolower(trim($raw));
+        $clean = preg_replace('/[^\p{L}\p{N}\s_]/u', '', $clean) ?? $clean;
+        $clean = preg_replace('/\s+/', ' ', $clean) ?? $clean;
+
+        return trim($clean);
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* State machine                                                       */
+    /* ------------------------------------------------------------------ */
+
     private function generateBotReply(WhatsAppUser $user, string $input, string $name): string
     {
-        // Global override: Typing 'menu', 'start', or '0' resets the user back to MAIN_MENU
-        if (in_array($input, ['menu', 'hi', 'hello', 'start', '0'])) {
-            $user->update(['current_state' => 'MAIN_MENU']);
-            return "👋 Hello {$name}! Welcome to *Migingo Guide*.\n\n" .
-                "Please select an option by replying with the number:\n\n" .
-                "1️⃣ Local Attractions\n" .
-                "2️⃣ Hotels & Dining\n" .
-                "3️⃣ Transport & Travel Advice\n" .
-                "4️⃣ Contact Support\n\n" .
-                "Reply with *HELP* at any time.";
+        // Global overrides work from every state.
+        if (in_array($input, self::RESET_COMMANDS, true)) {
+            $user->update(['current_state' => self::STATE_MAIN_MENU]);
+            return $this->mainMenuText($name);
         }
 
-        // Evaluate response based on user's current conversation state
-        switch ($user->current_state) {
+        if ($input === 'help') {
+            return $this->supportText();
+        }
 
-            case 'MAIN_MENU':
-                switch ($input) {
-                    case '1':
-                        $user->update(['current_state' => 'VIEWING_ATTRACTIONS']);
-                        $attractions = Attraction::all();
-                        
-                        if ($attractions->isEmpty()) {
-                            return "📍 *Migingo Guide - Local Attractions*\n\nNo attractions available at the moment.\n\nReply *MENU* to return.";
-                        }
+        return match ($user->current_state) {
+            self::STATE_MAIN_MENU   => $this->handleMainMenu($user, $input),
+            self::STATE_ATTRACTIONS => $this->handleAttractions($input),
+            self::STATE_HOTELS      => $this->handleHotels($input),
+            default                 => $this->resetSession($user, $name),
+        };
+    }
 
-                        $response = "📍 *Migingo Guide - Local attractions*\n\nSelect an item to read more:\n";
-                        foreach ($attractions as $index => $attraction) {
-                            $num = $index + 1;
-                            $response .= "{$num}️⃣ {$attraction->name}\n";
-                        }
-                        $response .= "\nReply *0* or *MENU* to return to the main menu.";
-                        return $response;
+    private function handleMainMenu(WhatsAppUser $user, string $input): string
+    {
+        switch ($input) {
+            case '1':
+                $user->update(['current_state' => self::STATE_ATTRACTIONS]);
+                return $this->attractionsListText();
 
-                    case '2':
-                        $user->update(['current_state' => 'VIEWING_HOTELS']);
-                        $hotels = Hotel::all();
+            case '2':
+                $user->update(['current_state' => self::STATE_HOTELS]);
+                return $this->hotelsListText();
 
-                        if ($hotels->isEmpty()) {
-                            return "🏨 *Migingo Guide - Hotels & Dining*\n\nNo hotels available at the moment.\n\nReply *MENU* to return.";
-                        }
+            case '3':
+                return $this->lines([
+                    '*Migingo Guide - Transport*',
+                    '',
+                    'Daily water taxi boats run between 7:00 AM and 6:00 PM.',
+                    'Ensure life jackets are worn during transit.',
+                    '',
+                    'Reply *0* or *MENU* to return to the main menu.',
+                ]);
 
-                        $response = "🏨 *Migingo Guide - Hotels & Dining*\n\nSelect an establishment to view details:\n";
-                        foreach ($hotels as $index => $hotel) {
-                            $num = $index + 1;
-                            $response .= "{$num}️⃣ {$hotel->name}\n";
-                        }
-                        $response .= "\nReply *0* or *MENU* to return to the main menu.";
-                        return $response;
-
-                    case '3':
-                        return "⛵ *Migingo Guide - Transport*\n\n" .
-                            "Daily water taxi boats run between 7:00 AM and 6:00 PM.\n" .
-                            "Ensure life jackets are worn during transit.\n\n" .
-                            "Reply *0* or *MENU* to return to the main menu.";
-
-                    case '4':
-                    case 'help':
-                        return "📞 *Customer Support*\n\n" .
-                            "Reach out directly at support@migingoguide.com or call +254 700 000 000.\n\n" .
-                            "Reply *0* or *MENU* to return to main menu.";
-
-                    default:
-                        return "Option not recognized. Please reply with 1, 2, 3, or 4, or send *MENU*.";
-                }
-
-            case 'VIEWING_ATTRACTIONS':
-                $attractions = Attraction::all();
-                $selectedIndex = (int)$input - 1;
-
-                if (isset($attractions[$selectedIndex])) {
-                    $att = $attractions[$selectedIndex];
-                    return "🏝️ *{$att->name}*\n\n" .
-                        "{$att->description}\n\n" .
-                        ($att->details ? "Details: {$att->details}\n\n" : "") .
-                        "Reply *MENU* to return to main menu.";
-                }
-                return "Invalid selection. Reply with a valid number from the list, or *MENU* to go back.";
-
-            case 'VIEWING_HOTELS':
-                $hotels = Hotel::all();
-                $selectedIndex = (int)$input - 1;
-
-                if (isset($hotels[$selectedIndex])) {
-                    $hotel = $hotels[$selectedIndex];
-                    return "🌅 *{$hotel->name}*\n\n" .
-                        "{$hotel->description}\n\n" .
-                        "Rates: {$hotel->rate}\n\n" .
-                        "Reply *MENU* to return to main menu.";
-                }
-                return "Invalid selection. Reply with a valid number from the list, or *MENU* to go back.";
+            case '4':
+                return $this->supportText();
 
             default:
-                $user->update(['current_state' => 'MAIN_MENU']);
-                return "Session reset. Please reply with *MENU* to view choices.";
+                return 'Option not recognized. Please reply with 1, 2, 3 or 4, or send *MENU*.';
         }
     }
 
-    /**
-     * Send message request to Meta Graph API.
-     */
-    private function sendWhatsAppMessage(string $recipientPhone, string $messageText)
+    private function handleAttractions(string $input): string
     {
-        $token = env('WHATSAPP_TOKEN');
-        $phoneId = env('WHATSAPP_PHONE_ID', '1412812195246859');
+        $attraction = $this->pickByNumber($this->attractions(), $input);
 
-        if (!$token) {
-            Log::error("WHATSAPP_TOKEN is not set in .env file.");
-            return ['error' => 'Missing token'];
+        if (! $attraction) {
+            return $this->lines([
+                'Invalid selection. Reply with a number from the list, or *MENU* to go back.',
+                '',
+                $this->attractionsListText(),
+            ]);
         }
 
-        $url = "https://graph.facebook.com/v20.0/{$phoneId}/messages";
+        return $this->lines(array_filter([
+            "*{$attraction->name}*",
+            '',
+            $attraction->description,
+            '',
+            $attraction->details ? "Details: {$attraction->details}" : null,
+            $attraction->details ? '' : null,
+            'Reply with another number to read about a different attraction, or *MENU* to return.',
+        ], fn ($line) => $line !== null));
+    }
 
-        $response = Http::withToken($token)->post($url, [
-            'messaging_product' => 'whatsapp',
-            'recipient_type' => 'individual',
-            'to' => $recipientPhone,
-            'type' => 'text',
-            'text' => [
-                'preview_url' => false,
-                'body' => $messageText,
-            ],
+    private function handleHotels(string $input): string
+    {
+        $hotel = $this->pickByNumber($this->hotels(), $input);
+
+        if (! $hotel) {
+            return $this->lines([
+                'Invalid selection. Reply with a number from the list, or *MENU* to go back.',
+                '',
+                $this->hotelsListText(),
+            ]);
+        }
+
+        return $this->lines(array_filter([
+            "*{$hotel->name}*",
+            '',
+            $hotel->description,
+            '',
+            $hotel->rate ? "Rates: {$hotel->rate}" : null,
+            $hotel->rate ? '' : null,
+            'Reply with another number to view a different establishment, or *MENU* to return.',
+        ], fn ($line) => $line !== null));
+    }
+
+    /** Covers legacy or unknown states such as the table default 'WELCOME'. */
+    private function resetSession(WhatsAppUser $user, string $name): string
+    {
+        $user->update(['current_state' => self::STATE_MAIN_MENU]);
+
+        return $this->mainMenuText($name);
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Content builders                                                    */
+    /* ------------------------------------------------------------------ */
+
+    private function mainMenuText(string $name): string
+    {
+        return $this->lines([
+            "Hello {$name}! Welcome to *Migingo Guide*.",
+            '',
+            'Please select an option by replying with the number:',
+            '',
+            '1. Local Attractions',
+            '2. Hotels & Dining',
+            '3. Transport & Travel Advice',
+            '4. Contact Support',
+            '',
+            'Reply with *HELP* at any time.',
         ]);
+    }
 
-        $responseData = $response->json();
-        Log::info("Migingo Guide Outbound Response: ", $responseData ?? []);
+    private function supportText(): string
+    {
+        return $this->lines([
+            '*Customer Support*',
+            '',
+            'Reach out directly at support@migingoguide.com or call +254 700 000 000.',
+            '',
+            'Reply *0* or *MENU* to return to the main menu.',
+        ]);
+    }
 
-        return $responseData;
+    private function attractionsListText(): string
+    {
+        $items = $this->attractions();
+
+        if ($items->isEmpty()) {
+            return "*Migingo Guide - Local Attractions*\n\nNo attractions available at the moment.\n\nReply *MENU* to return.";
+        }
+
+        return $this->numberedList('*Migingo Guide - Local Attractions*', 'Select an item to read more:', $items);
+    }
+
+    private function hotelsListText(): string
+    {
+        $items = $this->hotels();
+
+        if ($items->isEmpty()) {
+            return "*Migingo Guide - Hotels & Dining*\n\nNo hotels available at the moment.\n\nReply *MENU* to return.";
+        }
+
+        return $this->numberedList('*Migingo Guide - Hotels & Dining*', 'Select an establishment to view details:', $items);
+    }
+
+    private function numberedList(string $title, string $prompt, Collection $items): string
+    {
+        $lines = [$title, '', $prompt];
+
+        foreach ($items->values() as $index => $item) {
+            $lines[] = ($index + 1) . ". {$item->name}";
+        }
+
+        $lines[] = '';
+        $lines[] = 'Reply *0* or *MENU* to return to the main menu.';
+
+        return $this->lines($lines);
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Helpers                                                             */
+    /* ------------------------------------------------------------------ */
+
+    /** Stable ordering so a number always points to the same record. */
+    private function attractions(): Collection
+    {
+        return Attraction::orderBy('id')->get();
+    }
+
+    private function hotels(): Collection
+    {
+        return Hotel::orderBy('id')->get();
+    }
+
+    /** Returns the item for "1", "2", ... or null for anything that is not a valid list number. */
+    private function pickByNumber(Collection $items, string $input): ?Model
+    {
+        if (! ctype_digit($input)) {
+            return null;
+        }
+
+        $number = (int) $input;
+
+        return $number >= 1 ? $items->values()->get($number - 1) : null;
+    }
+
+    private function lines(array $lines): string
+    {
+        return implode("\n", $lines);
     }
 }
