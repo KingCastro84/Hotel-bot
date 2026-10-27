@@ -1,8 +1,7 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Http\Request;
+use App\Http\Controllers\WhatsAppController;
 
 // 1. Handshake route (GET)
 Route::get('/whatsapp/webhook', function () {
@@ -19,10 +18,5 @@ Route::get('/whatsapp/webhook', function () {
     return response('Unauthorized token', 403);
 });
 
-// 2. Incoming Messages route (POST)
-Route::post('/whatsapp/webhook', function (Request $request) {
-    // Log the raw incoming message payload to storage/logs/laravel.log
-    Log::info('WhatsApp Webhook Received:', $request->all());
-
-    return response('EVENT_RECEIVED', 200);
-});
+// 2. Incoming Messages route (POST) -> Handled by your WhatsAppController
+Route::post('/whatsapp/webhook', [WhatsAppController::class, 'handle']);
