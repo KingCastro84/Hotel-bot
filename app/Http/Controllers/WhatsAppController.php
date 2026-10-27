@@ -234,7 +234,7 @@ class WhatsAppController extends Controller
         ]);
 
         $responseData = $response->json();
-            Log::info("Migingo Guide Outbound Response: ", $responseData ?? []);
+        Log::info("Migingo Guide Outbound Response: ", $responseData ?? []);
 
         return $responseData;
     }
