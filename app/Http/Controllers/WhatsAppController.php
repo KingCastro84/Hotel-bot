@@ -271,15 +271,23 @@ class WhatsAppController extends Controller
             ]);
         }
 
-        return $this->lines(array_filter([
-            "*{$hotel->name}*",
-            '',
-            $hotel->description,
-            '',
-            $hotel->rate ? "Rates: {$hotel->rate}" : null,
-            $hotel->rate ? '' : null,
-            'Reply with another number to view a different establishment, or *MENU* to return.',
-        ], fn ($line) => $line !== null));
+        $lines = ["*{$hotel->name}*", '', $hotel->description, ''];
+
+        if ($hotel->rate) {
+            $lines[] = "Rates: {$hotel->rate}";
+        }
+
+        if ($hotel->hours) {
+            $lines[] = "Open: {$hotel->hours}";
+        }
+
+        if ($hotel->rate || $hotel->hours) {
+            $lines[] = '';
+        }
+
+        $lines[] = 'Reply with another number to view a different establishment, or *MENU* to return.';
+
+        return $this->lines($lines);
     }
 
     /** Covers legacy or unknown states such as the table default 'WELCOME'. */
