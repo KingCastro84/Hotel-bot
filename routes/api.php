@@ -1,10 +1,12 @@
 <?php
 
-use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\WhatsAppController;
+use App\Http\Middleware\VerifyWhatsAppSignature;
+use Illuminate\Support\Facades\Route;
 
-// 1. Handshake route (GET)
+// 1. Handshake route (GET). Meta calls this once when you register the webhook.
 Route::get('/whatsapp/webhook', [WhatsAppController::class, 'verifyWebhook']);
 
-// 2. Incoming Messages route (POST)
-Route::post('/whatsapp/webhook', [WhatsAppController::class, 'handleWebhook']);
+// 2. Incoming messages route (POST). Signature-checked so only Meta can post here.
+Route::post('/whatsapp/webhook', [WhatsAppController::class, 'handleWebhook'])
+    ->middleware(VerifyWhatsAppSignature::class);

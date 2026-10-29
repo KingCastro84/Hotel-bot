@@ -36,9 +36,14 @@ return [
     ],
 
     'whatsapp' => [
-        'verify_token' => env('WHATSAPP_VERIFY_TOKEN', 'migingo_secret_token'),
-        'token' => env('WHATSAPP_TOKEN'),
-        'phone_id' => env('WHATSAPP_PHONE_ID', '1412812195246859'),
+        // Falls back to the META_WA_* names already present in your .env.
+        'verify_token'     => env('WHATSAPP_VERIFY_TOKEN', env('META_WA_VERIFY_TOKEN')),
+        'access_token'     => env('WHATSAPP_TOKEN', env('META_WA_TOKEN')),
+        'phone_number_id'  => env('WHATSAPP_PHONE_ID'),
+        'app_secret'       => env('WHATSAPP_APP_SECRET'),
+        'graph_version'    => env('WHATSAPP_GRAPH_VERSION', 'v20.0'),
+        'send_enabled'     => (bool) env('WHATSAPP_SEND_ENABLED', false),
+        'verify_signature' => (bool) env('WHATSAPP_VERIFY_SIGNATURE', true),
     ],
 
 ];

@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\LedgerEntry;
 use App\Models\Order;
 use App\Models\WhatsAppUser;
+use App\Support\Money;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Collection;
 use InvalidArgumentException;
@@ -142,11 +143,11 @@ class LedgerService
     public function describe(int $balance): string
     {
         if ($balance > 0) {
-            return 'You currently owe KES ' . number_format($balance) . '.';
+            return 'You currently owe ' . Money::format($balance) . '.';
         }
 
         if ($balance < 0) {
-            return 'You have a credit of KES ' . number_format(abs($balance)) . ' with us. It can be used on your next order.';
+            return 'You have a credit of ' . Money::format(abs($balance)) . ' with us. It can be used on your next order.';
         }
 
         return 'Your account is fully settled.';

@@ -37,7 +37,7 @@ class LedgerServiceTest extends TestCase
     {
         return Order::create([
             'whats_app_user_id' => $user->id,
-            'status'            => 'placed',
+            'status'            => Order::STATUS_PLACED,
             'subtotal'          => $total,
             'total'             => $total,
             'placed_at'         => now(),

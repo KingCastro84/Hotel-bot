@@ -2,46 +2,69 @@
 
 namespace App\Console\Commands;
 
-use Illuminate\Console\Command;
-use App\Models\WhatsAppUser;
 use App\Models\MenuItem;
-use Illuminate\Support\Facades\Http;
+use App\Models\WhatsAppUser;
+use App\Services\WhatsAppCloudService;
+use App\Support\Money;
+use Illuminate\Console\Command;
 
+/**
+ * Tell customers about a meal marked is_new.
+ *
+ * WhatsApp only allows free-form messages to customers who wrote to you in the
+ * last 24 hours, so only those customers (who have not opted out) are messaged.
+ * Reaching everyone else needs a Meta-approved message template (a later phase).
+ */
 class BroadcastNewMeal extends Command
 {
-    protected $signature = 'whatsapp:broadcast-new-meal';
-    protected $description = 'Broadcasts newly introduced restaurant meals to all registered WhatsApp users';
+    protected $signature = 'whatsapp:broadcast-new-meal {--dry-run : Show who would receive the message without sending anything}';
 
-    public function handle()
+    protected $description = 'Announce the newest meal marked as new to customers who are active in the last 24 hours';
+
+    public function handle(WhatsAppCloudService $whatsApp): int
     {
-        $newMeal = MenuItem::where('is_new', true)->first();
-        if (!$newMeal) {
+        $meal = MenuItem::available()->where('is_new', true)->latest('id')->first();
+
+        if (! $meal) {
             $this->info('No new meals marked for broadcast.');
-            return;
+
+            return self::SUCCESS;
         }
 
-        $users = WhatsAppUser::all();
-        $accessToken = env('WHATSAPP_TOKEN');
-        $phoneNumberId = '1412812195246859'; // Your Meta Phone ID
+        $optedIn    = WhatsAppUser::where('marketing_opt_in', true);
+        $recipients = (clone $optedIn)->where('last_active_at', '>=', now()->subHours(24))->get();
+        $skipped    = (clone $optedIn)->count() - $recipients->count();
 
-        $message = "🔥 *New Meal Alert at Migingo Guide!* 🔥\n\n"
-            . "We have just added *{$newMeal->name}* to our menu!\n\n"
-            . "📝 *Description*: {$newMeal->description}\n"
-            . "💰 *Price*: KES {$newMeal->price}\n\n"
-            . "Reply *MENU* right now to place your order!";
+        $message = implode("\n", [
+            '*New on the menu at ' . config('restaurant.name') . '!*',
+            '',
+            "We have just added *{$meal->name}*.",
+            (string) $meal->description,
+            'Price: ' . Money::format((int) $meal->price),
+            '',
+            'Reply BROWSE to order now.',
+        ]);
 
-        foreach ($users as $user) {
-            $cleanPhone = preg_replace('/[^0-9]/', '', $user->phone_number);
-            
-            Http::withToken($accessToken)
-                ->post("https://graph.facebook.com/v21.0/{$phoneNumberId}/messages", [
-                    'messaging_product' => 'whatsapp',
-                    'to' => $cleanPhone,
-                    'type' => 'text',
-                    'text' => ['body' => $message],
-                ]);
+        $this->info("Meal: {$meal->name}");
+        $this->info('Recipients: ' . $recipients->count());
+        $this->info("Skipped (not active in the last 24 hours): {$skipped}");
+
+        if ($this->option('dry-run')) {
+            $this->info('Dry run: nothing was sent.');
+
+            return self::SUCCESS;
         }
 
-        $this->info('New meal broadcast sent to all users successfully!');
+        $sent = 0;
+
+        foreach ($recipients as $user) {
+            if ($whatsApp->sendText($user->phone_number, $message) !== null) {
+                $sent++;
+            }
+        }
+
+        $this->info("Sent: {$sent}");
+
+        return self::SUCCESS;
     }
 }

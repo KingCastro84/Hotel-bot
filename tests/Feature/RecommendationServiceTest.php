@@ -2,13 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Models\MenuCategory;
 use App\Models\MenuItem;
 use App\Models\Order;
+use App\Models\OrderItem;
 use App\Models\WhatsAppUser;
 use App\Services\RecommendationService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class RecommendationServiceTest extends TestCase
@@ -16,18 +17,13 @@ class RecommendationServiceTest extends TestCase
     use RefreshDatabase;
 
     private RecommendationService $recommender;
-    private int $categoryId;
+    private MenuCategory $category;
 
     protected function setUp(): void
     {
         parent::setUp();
         $this->recommender = new RecommendationService();
-        $this->categoryId = DB::table('menu_categories')->insertGetId([
-            'name'       => 'Everything',
-            'sort_order' => 1,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+        $this->category    = MenuCategory::create(['name' => 'Everything', 'sort_order' => 1]);
 
         // 08:00 in Nairobi, so the meal period is breakfast.
         Carbon::setTestNow(Carbon::parse('2026-10-28 08:00:00', 'Africa/Nairobi'));
@@ -42,7 +38,7 @@ class RecommendationServiceTest extends TestCase
     private function item(string $name, int $price, array $tags = [], bool $available = true): MenuItem
     {
         return MenuItem::create([
-            'menu_category_id' => $this->categoryId,
+            'menu_category_id' => $this->category->id,
             'name'             => $name,
             'price'            => $price,
             'tags'             => $tags,
@@ -64,19 +60,17 @@ class RecommendationServiceTest extends TestCase
     {
         $order = Order::create([
             'whats_app_user_id' => $user->id,
-            'status'            => 'completed',
+            'status'            => Order::STATUS_COMPLETED,
             'placed_at'         => now(),
         ]);
 
         foreach ($items as $item) {
-            DB::table('order_items')->insert([
+            OrderItem::create([
                 'order_id'     => $order->id,
                 'menu_item_id' => $item->id,
                 'name'         => $item->name,
                 'unit_price'   => $item->price,
                 'quantity'     => 1,
-                'created_at'   => now(),
-                'updated_at'   => now(),
             ]);
         }
 

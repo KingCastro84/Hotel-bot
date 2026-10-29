@@ -14,8 +14,6 @@ use Illuminate\Support\Facades\DB;
  */
 class RecommendationService
 {
-    private const COUNTED_ORDER_STATUSES = ['completed', 'delivered'];
-
     /**
      * Personal picks for the customer.
      *
@@ -73,7 +71,7 @@ class RecommendationService
         $together = DB::table('order_items as a')
             ->join('order_items as b', 'a.order_id', '=', 'b.order_id')
             ->join('orders as o', 'o.id', '=', 'a.order_id')
-            ->whereIn('o.status', self::COUNTED_ORDER_STATUSES)
+            ->whereIn('o.status', Order::COUNTED_STATUSES)
             ->whereIn('a.menu_item_id', $cartItemIds)
             ->whereNotNull('b.menu_item_id')
             ->whereNotIn('b.menu_item_id', $cartItemIds)
@@ -146,7 +144,7 @@ class RecommendationService
         return DB::table('order_items')
             ->join('orders', 'orders.id', '=', 'order_items.order_id')
             ->where('orders.whats_app_user_id', $user->id)
-            ->whereIn('orders.status', self::COUNTED_ORDER_STATUSES)
+            ->whereIn('orders.status', Order::COUNTED_STATUSES)
             ->whereNotNull('order_items.menu_item_id')
             ->groupBy('order_items.menu_item_id')
             ->selectRaw('order_items.menu_item_id as item_id, COUNT(DISTINCT order_items.order_id) as times')
@@ -159,7 +157,7 @@ class RecommendationService
     {
         $rows = DB::table('order_items')
             ->join('orders', 'orders.id', '=', 'order_items.order_id')
-            ->whereIn('orders.status', self::COUNTED_ORDER_STATUSES)
+            ->whereIn('orders.status', Order::COUNTED_STATUSES)
             ->where('orders.placed_at', '>=', now()->subDays(30))
             ->whereNotNull('order_items.menu_item_id')
             ->groupBy('order_items.menu_item_id')

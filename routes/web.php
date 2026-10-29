@@ -1,7 +1,8 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
-use App\Http\Controllers\WhatsAppController;
 
-Route::get('/whatsapp/webhook', [WhatsAppController::class, 'verifyWebhook']);
-Route::post('/whatsapp/webhook', [WhatsAppController::class, 'handleWebhook']);
+// The WhatsApp webhook lives only in routes/api.php (URL: /api/whatsapp/webhook).
+Route::get('/', function () {
+    return view('welcome');
+});

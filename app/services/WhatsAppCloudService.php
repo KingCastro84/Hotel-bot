@@ -9,35 +9,74 @@ class WhatsAppCloudService
 {
     public function isEnabled(): bool
     {
-        return !empty(env('WHATSAPP_TOKEN'));
+        return (bool) config('services.whatsapp.send_enabled');
     }
 
-    public function sendText(string $recipientPhone, string $messageText): ?string
+    private function endpoint(): string
     {
-        $token = env('WHATSAPP_TOKEN');
-        $phoneId = env('WHATSAPP_PHONE_ID', '1412812195246859');
+        return sprintf(
+            'https://graph.facebook.com/%s/%s/messages',
+            config('services.whatsapp.graph_version', 'v20.0'),
+            config('services.whatsapp.phone_number_id')
+        );
+    }
 
-        if (!$token) {
-            Log::error("WHATSAPP_TOKEN is not set in .env file.");
+    /**
+     * Send a plain text message. Returns the WhatsApp message id on success, null otherwise.
+     * When WHATSAPP_SEND_ENABLED=false (local testing) nothing is sent.
+     */
+    public function sendText(string $to, string $body): ?string
+    {
+        if (! $this->isEnabled()) {
+            Log::info('WhatsApp send skipped (sending disabled)', ['to' => $to]);
             return null;
         }
 
-        $url = "https://graph.facebook.com/v20.0/{$phoneId}/messages";
+        if (empty(config('services.whatsapp.access_token')) || empty(config('services.whatsapp.phone_number_id'))) {
+            Log::error('WhatsApp access token or phone number id is not configured.');
+            return null;
+        }
 
-        $response = Http::withToken($token)->post($url, [
-            'messaging_product' => 'whatsapp',
-            'recipient_type' => 'individual',
-            'to' => $recipientPhone,
-            'type' => 'text',
-            'text' => [
-                'preview_url' => false,
-                'body' => $messageText,
-            ],
-        ]);
+        $response = Http::withToken(config('services.whatsapp.access_token'))
+            ->timeout(15)
+            ->post($this->endpoint(), [
+                'messaging_product' => 'whatsapp',
+                'recipient_type'    => 'individual',
+                'to'                => $to,
+                'type'              => 'text',
+                'text'              => [
+                    'preview_url' => false,
+                    'body'        => mb_substr($body, 0, 4096),
+                ],
+            ]);
 
-        $responseData = $response->json();
-        Log::info("Migingo Guide Outbound Response: ", $responseData ?? []);
+        if ($response->failed()) {
+            Log::error('WhatsApp send failed', [
+                'to'     => $to,
+                'status' => $response->status(),
+                'body'   => $response->json(),
+            ]);
+            return null;
+        }
 
-        return $responseData['messages'][0]['id'] ?? null;
+        return $response->json('messages.0.id');
+    }
+
+    /**
+     * Mark an inbound message as read (blue ticks for the user).
+     */
+    public function markAsRead(string $messageId): void
+    {
+        if (! $this->isEnabled()) {
+            return;
+        }
+
+        Http::withToken(config('services.whatsapp.access_token'))
+            ->timeout(10)
+            ->post($this->endpoint(), [
+                'messaging_product' => 'whatsapp',
+                'status'            => 'read',
+                'message_id'        => $messageId,
+            ]);
     }
 }
