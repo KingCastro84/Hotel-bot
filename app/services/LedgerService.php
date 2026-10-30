@@ -8,6 +8,7 @@ use App\Models\WhatsAppUser;
 use App\Support\Money;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 /**
@@ -137,6 +138,67 @@ class LedgerService
         }
 
         return $rows;
+    }
+
+    /** Undo the charge of a cancelled order. Safe to call twice: one reversal per order. */
+    public function reverseOrderCharge(Order $order, string $createdBy = 'system'): ?LedgerEntry
+    {
+        $charge = LedgerEntry::where('order_id', $order->id)->where('type', LedgerEntry::TYPE_CHARGE)->first();
+
+        if (! $charge) {
+            return null;
+        }
+
+        return LedgerEntry::firstOrCreate(
+            ['order_id' => $order->id, 'type' => LedgerEntry::TYPE_REVERSAL],
+            [
+                'whats_app_user_id' => $order->whats_app_user_id,
+                'amount'            => -$charge->amount,
+                'description'       => "Cancelled {$order->reference}",
+                'created_by'        => $createdBy,
+            ]
+        );
+    }
+
+    /**
+     * Customers who owe money, biggest debt first.
+     *
+     * @return Collection<int, object{whats_app_user_id: int, balance: int}>
+     */
+    public function debtors(int $limit = 10): Collection
+    {
+        return DB::table('ledger_entries')
+            ->selectRaw('whats_app_user_id, SUM(amount) as balance')
+            ->groupBy('whats_app_user_id')
+            ->havingRaw('SUM(amount) > 0')
+            ->orderByDesc('balance')
+            ->limit($limit)
+            ->get();
+    }
+
+    /** Total shillings customers currently owe the restaurant. */
+    public function totalOutstanding(): int
+    {
+        $owing = DB::table('ledger_entries')
+            ->selectRaw('SUM(amount) as bal')
+            ->groupBy('whats_app_user_id')
+            ->havingRaw('SUM(amount) > 0');
+
+        return (int) DB::query()->fromSub($owing, 'owing')->sum('bal');
+    }
+
+    /** Short account summary for staff, for example "KES 500 owed". */
+    public function balanceWords(int $balance): string
+    {
+        if ($balance > 0) {
+            return Money::format($balance) . ' owed';
+        }
+
+        if ($balance < 0) {
+            return Money::format(abs($balance)) . ' credit';
+        }
+
+        return 'settled';
     }
 
     /** Plain-language account status for the customer. */

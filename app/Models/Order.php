@@ -27,6 +27,17 @@ class Order extends Model
         self::STATUS_COMPLETED,
     ];
 
+    public const STATUS_LABELS = [
+        self::STATUS_DRAFT            => 'in cart',
+        self::STATUS_PLACED           => 'received',
+        self::STATUS_CONFIRMED        => 'confirmed',
+        self::STATUS_PREPARING        => 'being prepared',
+        self::STATUS_READY            => 'ready',
+        self::STATUS_OUT_FOR_DELIVERY => 'on the way',
+        self::STATUS_COMPLETED        => 'completed',
+        self::STATUS_CANCELLED        => 'cancelled',
+    ];
+
     protected $fillable = [
         'whats_app_user_id', 'status', 'fulfillment', 'delivery_address',
         'subtotal', 'delivery_fee', 'total', 'payment_method', 'notes',

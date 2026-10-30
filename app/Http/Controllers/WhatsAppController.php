@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\Message;
 use App\Models\WhatsAppUser;
 use App\Services\ConversationService;
+use App\Services\StaffConsoleService;
+use App\Services\StaffNotifier;
 use App\Services\WhatsAppCloudService;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
@@ -24,6 +26,8 @@ class WhatsAppController extends Controller
     public function __construct(
         private WhatsAppCloudService $whatsApp,
         private ConversationService $conversation,
+        private StaffNotifier $staff,
+        private StaffConsoleService $console,
     ) {
     }
 
@@ -115,7 +119,10 @@ class WhatsAppController extends Controller
             return response()->json(['status' => 'duplicate']);
         }
 
-        if ($isFirstContact || $sessionExpired) {
+        if (str_starts_with($rawBody, '!') && $this->staff->isStaff($senderPhone)) {
+            // Staff console: only numbers listed in RESTAURANT_STAFF_NUMBERS, only messages starting with "!".
+            $replyText = $this->console->handle($user, $rawBody);
+        } elseif ($isFirstContact || $sessionExpired) {
             // First contact or a long pause: always start at the main menu.
             $replyText = $this->conversation->showMainMenu($user);
         } elseif ($rawBody === '') {

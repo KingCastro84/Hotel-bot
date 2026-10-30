@@ -17,6 +17,7 @@ class LedgerEntry extends Model
     public const TYPE_CREDIT     = 'credit';      // amount < 0: we granted credit or refund due
     public const TYPE_PAYOUT     = 'payout';      // amount > 0: we paid the customer money back
     public const TYPE_ADJUSTMENT = 'adjustment';  // signed: manual correction
+    public const TYPE_REVERSAL   = 'reversal';    // amount < 0: an order was cancelled
 
     protected $fillable = [
         'whats_app_user_id', 'order_id', 'type', 'amount',

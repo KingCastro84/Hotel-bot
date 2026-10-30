@@ -29,9 +29,9 @@ class WebhookTest extends TestCase
         MenuItem::create(['menu_category_id' => $category->id, 'name' => 'Beef Burger', 'price' => 500]);
     }
 
-    private function payload(string $body, string $id, string $type = 'text'): array
+    private function payload(string $body, string $id, string $type = 'text', string $from = '254700111222'): array
     {
-        $message = ['from' => '254700111222', 'id' => $id, 'type' => $type];
+        $message = ['from' => $from, 'id' => $id, 'type' => $type];
 
         if ($type === 'text') {
             $message['text'] = ['body' => $body];
@@ -98,5 +98,26 @@ class WebhookTest extends TestCase
         $response = $this->postJson(self::URL, $this->payload('', 'wamid.D2', 'image'));
 
         $this->assertStringContainsString('only read text messages', $response->json('bot_reply'));
+    }
+
+    public function test_staff_commands_work_for_staff_numbers_only(): void
+    {
+        config(['restaurant.staff_numbers' => ['254700999888']]);
+
+        $staff = $this->postJson(self::URL, $this->payload('!orders', 'wamid.S1', 'text', '254700999888'));
+        $this->assertStringContainsString('No active orders right now.', $staff->json('bot_reply'));
+
+        $this->postJson(self::URL, $this->payload('hi', 'wamid.N0'));
+        $other = $this->postJson(self::URL, $this->payload('!orders', 'wamid.N1'));
+        $this->assertStringNotContainsString('No active orders', $other->json('bot_reply'));
+    }
+
+    public function test_staff_can_still_order_like_a_customer(): void
+    {
+        config(['restaurant.staff_numbers' => ['254700999888']]);
+
+        $response = $this->postJson(self::URL, $this->payload('hi', 'wamid.S2', 'text', '254700999888'));
+
+        $this->assertStringContainsString('Browse the menu', $response->json('bot_reply'));
     }
 }

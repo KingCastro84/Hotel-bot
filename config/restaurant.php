@@ -13,6 +13,13 @@ return [
     // Shown to customers who choose M-Pesa. Leave empty until you have a till or paybill.
     'mpesa_till'    => env('RESTAURANT_MPESA_TILL', ''),
 
+    // WhatsApp numbers allowed to use the staff console (commands starting with "!").
+    // Comma separated in .env, for example: RESTAURANT_STAFF_NUMBERS=254711111111,254722222222
+    'staff_numbers' => array_values(array_filter(array_map(
+        fn ($number) => preg_replace('/\D+/', '', $number) ?? '',
+        explode(',', (string) env('RESTAURANT_STAFF_NUMBERS', ''))
+    ))),
+
     // Estimated minutes shown after an order is placed.
     'eta_delivery_minutes' => (int) env('RESTAURANT_ETA_DELIVERY', 45),
     'eta_pickup_minutes'   => (int) env('RESTAURANT_ETA_PICKUP', 20),

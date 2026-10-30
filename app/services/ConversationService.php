@@ -64,6 +64,7 @@ class ConversationService
         private LedgerService $ledger,
         private RecommendationService $recommender,
         private CartService $cart,
+        private StaffNotifier $staffNotifier,
     ) {
     }
 
@@ -801,6 +802,8 @@ class ConversationService
         });
 
         $this->go($user, self::STATE_MAIN_MENU);
+
+        $this->staffNotifier->newOrder($order->fresh(['items', 'user']));
 
         return $this->placedText($order->fresh(), $toPay);
     }
