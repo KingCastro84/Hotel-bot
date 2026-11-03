@@ -33,13 +33,14 @@ trait MpesaTestHelpers
 
     /**
      * Laravel keeps every earlier Http::fake() and the FIRST match wins, so start from a clean slate each time,
-     * and put $extra (the more specific answers) before the defaults.
+     * and put $extra (the more specific answers) before the defaults. The + operator keeps the left-hand value
+     * when both arrays have the same key; array_merge would let the default overwrite the override.
      */
     protected function fakeSafaricom(array $extra = [], string $checkoutId = 'ws_CO_TEST1'): void
     {
         Http::swap(new Factory());
 
-        Http::fake(array_merge($extra, [
+        Http::fake($extra + [
             '*/oauth/v1/generate*'                => Http::response(['access_token' => 'tok-123', 'expires_in' => '3599'], 200),
             '*/mpesa/stkpush/v1/processrequest'   => Http::response($this->pushAccepted($checkoutId), 200),
             '*/mpesa/stkpushquery/v1/query'       => Http::response([
@@ -48,7 +49,7 @@ trait MpesaTestHelpers
                 'errorMessage' => 'The transaction is being processed',
             ], 500),
             'graph.facebook.com/*'                => Http::response(['messages' => [['id' => 'wamid.OUT1']]], 200),
-        ]));
+        ]);
     }
 
     protected function pushAccepted(string $checkoutId): array
