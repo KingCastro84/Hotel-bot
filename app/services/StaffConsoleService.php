@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\MpesaException;
 use App\Models\LedgerEntry;
 use App\Models\MenuItem;
 use App\Models\Order;
@@ -37,6 +38,7 @@ class StaffConsoleService
         private OrderStatusService $statuses,
         private OrderPaymentService $payments,
         private LedgerService $ledger,
+        private MpesaPayments $mpesaPayments,
     ) {
     }
 
@@ -54,6 +56,7 @@ class StaffConsoleService
                 isset(self::STATUS_COMMANDS[$command])  => $this->changeStatus(self::STATUS_COMMANDS[$command], $parts, $by),
                 $command === 'cash'                     => $this->cash($parts, $by),
                 $command === 'mpesa'                    => $this->mpesa($parts, $by),
+                $command === 'pay'                      => $this->pay($parts),
                 $command === 'balance'                  => $this->balance($parts),
                 $command === 'debt'                     => $this->debt($parts, $by),
                 $command === 'credit'                   => $this->credit($parts, $by),
@@ -88,6 +91,7 @@ class StaffConsoleService
             '',
             '!cash <no> [amount] - cash received',
             '!mpesa <no> <code> [amount] - M-Pesa received',
+            '!pay <no> [phone] - send the customer an M-Pesa payment request',
             '',
             '!balance <phone> - customer account',
             '!debt <phone> <amount> [note] - add an old debt',
@@ -205,6 +209,34 @@ class StaffConsoleService
         $amount = isset($parts[2]) ? $this->amount($parts[2]) : null;
 
         return $this->paymentReply($this->payments->record($order, $amount, 'mpesa', $code, $by), $order, 'M-Pesa');
+    }
+
+    private function pay(array $parts): string
+    {
+        $order = $this->findOrder($parts[0] ?? null);
+
+        if (! $this->mpesaPayments->enabled()) {
+            throw new DomainException('M-Pesa online payments are not switched on yet. See MPESA-SETUP.md.');
+        }
+
+        $due = min((int) $order->total - $order->amountPaid(), max(0, $this->ledger->balance($order->user)));
+
+        if ($due < 1) {
+            throw new DomainException("{$order->reference} has nothing left to pay.");
+        }
+
+        try {
+            $payment = $this->mpesaPayments->request($order, $due, $parts[1] ?? null);
+        } catch (MpesaException $e) {
+            throw new DomainException('Safaricom could not send the request: ' . $e->getMessage());
+        }
+
+        return 'Payment request of ' . Money::format($due) . " sent to {$this->localPhone($payment->phone)} for {$order->reference}. The customer is told automatically when it is paid.";
+    }
+
+    private function localPhone(string $phone): string
+    {
+        return Phone::local($phone);
     }
 
     private function paymentReply(array $result, Order $order, string $label): string

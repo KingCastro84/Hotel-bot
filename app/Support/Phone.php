@@ -22,4 +22,14 @@ class Phone
 
         return $digits;
     }
+
+    /** Friendly local form for showing to customers: 254712345678 becomes 0712345678. */
+    public static function local(string $input): string
+    {
+        $normalized = self::normalize($input);
+
+        return str_starts_with($normalized, '254') && strlen($normalized) === 12
+            ? '0' . substr($normalized, 3)
+            : $normalized;
+    }
 }

@@ -2,13 +2,17 @@
 
 namespace App\Services;
 
+use App\Exceptions\MpesaException;
 use App\Models\MenuCategory;
 use App\Models\MenuItem;
 use App\Models\Order;
 use App\Models\WhatsAppUser;
 use App\Support\Money;
+use App\Support\Phone;
+use DomainException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 /**
  * The food-ordering conversation. Takes what the customer typed and returns
@@ -65,6 +69,7 @@ class ConversationService
         private RecommendationService $recommender,
         private CartService $cart,
         private StaffNotifier $staffNotifier,
+        private MpesaPayments $mpesa,
     ) {
     }
 
@@ -79,6 +84,11 @@ class ConversationService
 
         if ($input === '' || in_array($input, self::GREETINGS, true)) {
             return $this->showMainMenu($user);
+        }
+
+        // "pay" or "pay 0712345678": ask for payment of the latest unpaid order by M-Pesa.
+        if (preg_match('/^pay(?: ([0-9 ]{9,15}))?$/', $input, $payMatch)) {
+            return $this->payNow($user, $payMatch[1] ?? null);
         }
 
         // Words that work from anywhere.
@@ -223,6 +233,7 @@ class ConversationService
             'CART - view your cart',
             'ACCOUNT - your balance and orders',
             'REORDER - repeat your last order',
+            'PAY - pay your latest unpaid order by M-Pesa',
             'MENU - back to the main menu'
         );
 
@@ -805,10 +816,15 @@ class ConversationService
 
         $this->staffNotifier->newOrder($order->fresh(['items', 'user']));
 
-        return $this->placedText($order->fresh(), $toPay);
+        $order     = $order->fresh();
+        $mpesaNote = ($order->payment_method === 'mpesa' && $toPay > 0)
+            ? $this->requestMpesa($order, $toPay)
+            : null;
+
+        return $this->placedText($order, $toPay, $mpesaNote);
     }
 
-    private function placedText(Order $order, int $toPay): string
+    private function placedText(Order $order, int $toPay, ?string $mpesaNote = null): string
     {
         $delivery = $order->fulfillment === 'delivery';
         $minutes  = (int) config($delivery ? 'restaurant.eta_delivery_minutes' : 'restaurant.eta_pickup_minutes');
@@ -827,6 +843,8 @@ class ConversationService
             $lines[] = 'The amount has been added to your account.';
         } elseif ($toPay === 0) {
             $lines[] = 'Nothing to pay. Your account credit covers this order.';
+        } elseif ($order->payment_method === 'mpesa' && $mpesaNote !== null) {
+            $lines[] = $mpesaNote;
         } elseif ($order->payment_method === 'mpesa') {
             $till = config('restaurant.mpesa_till');
 
@@ -840,6 +858,63 @@ class ConversationService
         array_push($lines, '', 'Reply MENU any time to order again or check your account.');
 
         return $this->lines($lines);
+    }
+
+    /* ================================================================== */
+    /* M-Pesa                                                              */
+    /* ================================================================== */
+
+    /**
+     * Send the payment prompt. Returns the sentence to show the customer,
+     * or null when online M-Pesa is switched off (the caller then explains how to pay).
+     */
+    private function requestMpesa(Order $order, int $amount, ?string $phone = null): ?string
+    {
+        if (! $this->mpesa->enabled()) {
+            return null;
+        }
+
+        try {
+            $payment = $this->mpesa->request($order, $amount, $phone);
+        } catch (DomainException $e) {
+            return $e->getMessage();
+        } catch (MpesaException $e) {
+            Log::warning('M-Pesa request failed: ' . $e->getMessage());
+
+            return 'We could not send the M-Pesa request right now. Reply PAY to try again in a minute.';
+        }
+
+        return 'An M-Pesa payment request of ' . Money::format($amount) . ' has been sent to ' . Phone::local($payment->phone)
+            . '. Enter your M-Pesa PIN on your phone to pay. If you do not see it, reply PAY to try again, or PAY 07xxxxxxxx to use a different number.';
+    }
+
+    private function payNow(WhatsAppUser $user, ?string $phone): string
+    {
+        if (! $this->mpesa->enabled()) {
+            return 'Online M-Pesa payments are not switched on yet. Please pay in cash, or ask the restaurant staff.';
+        }
+
+        $balance = $this->ledger->balance($user);
+
+        $unpaid = Order::where('whats_app_user_id', $user->id)
+            ->whereIn('status', Order::COUNTED_STATUSES)
+            ->latest('id')
+            ->limit(5)
+            ->get()
+            ->first(fn (Order $order) => (int) $order->total - $order->amountPaid() > 0);
+
+        if (! $unpaid) {
+            return "You have no unpaid orders right now.\n\nReply BROWSE to see the menu.";
+        }
+
+        // Existing credit on the account already covers part of an order, so never ask for more than is owed.
+        $due = min((int) $unpaid->total - $unpaid->amountPaid(), max(0, $balance));
+
+        if ($due < 1) {
+            return "Nothing to pay for {$unpaid->reference}. Your account credit covers it.";
+        }
+
+        return "*{$unpaid->reference}*\n" . $this->requestMpesa($unpaid, $due, $phone);
     }
 
     /* ================================================================== */

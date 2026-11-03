@@ -28,6 +28,11 @@
         <env name="DB_URL" value=""/>
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
+        <!-- Tests must never talk to Meta or Safaricom, whatever is in .env -->
+        <env name="MPESA_ENABLED" value="false"/>
+        <env name="WHATSAPP_SEND_ENABLED" value="false"/>
+        <env name="WHATSAPP_VERIFY_SIGNATURE" value="false"/>
+        <env name="RESTAURANT_STAFF_NUMBERS" value=""/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>

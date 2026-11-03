@@ -32,22 +32,41 @@ class StaffNotifier
     public function newOrder(Order $order): void
     {
         try {
-            $text = $this->orderAlert($order);
-
-            foreach ($this->numbers() as $number) {
-                $staff = WhatsAppUser::where('phone_number', $number)->first();
-
-                if (! $staff) {
-                    Log::warning("Staff number {$number} has never messaged the bot, so the new-order alert was not delivered. Ask them to send !help.");
-                    continue;
-                }
-
-                if ($this->messenger->sendToUser($staff, $text) === 'outside_window') {
-                    Log::warning("Staff number {$number} has not messaged the bot in 24 hours, so the new-order alert was not delivered. Ask them to send !help.");
-                }
-            }
+            $this->alert($this->orderAlert($order), 'new-order');
         } catch (Throwable $e) {
             Log::error('Staff alert failed: ' . $e->getMessage());
+        }
+    }
+
+    /** Tell every staff member that money arrived. Never throws. */
+    public function paymentReceived(Order $order, int $amount, ?string $receipt): void
+    {
+        try {
+            $order->loadMissing('user');
+
+            $this->alert(
+                "*Payment received*\n{$order->reference} - " . Money::format($amount) . ' by M-Pesa' . ($receipt ? " ({$receipt})" : '')
+                . "\nCustomer: " . ($order->user->name ?: 'Guest') . " ({$order->user->phone_number})",
+                'payment'
+            );
+        } catch (Throwable $e) {
+            Log::error('Staff payment alert failed: ' . $e->getMessage());
+        }
+    }
+
+    private function alert(string $text, string $kind): void
+    {
+        foreach ($this->numbers() as $number) {
+            $staff = WhatsAppUser::where('phone_number', $number)->first();
+
+            if (! $staff) {
+                Log::warning("Staff number {$number} has never messaged the bot, so the {$kind} alert was not delivered. Ask them to send !help.");
+                continue;
+            }
+
+            if ($this->messenger->sendToUser($staff, $text) === 'outside_window') {
+                Log::warning("Staff number {$number} has not messaged the bot in 24 hours, so the {$kind} alert was not delivered. Ask them to send !help.");
+            }
         }
     }
 
