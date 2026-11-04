@@ -58,7 +58,7 @@ php artisan mpesa:check --live
 You want: `Logged in to Safaricom (sandbox).` and `No blocking problems found.`
 Terminal 1 `php artisan serve`, terminal 2 your tunnel, terminal 3 `php artisan schedule:work` (runs the safety-net check every minute).
 ```
-php artisan mpesa:test-push 0712345678 1
+php artisan mpesa:test-push 0712345678 
 ```
 It should print `Accepted by Safaricom. CheckoutRequestID: ws_CO_...`. Sandbox behaviour varies (a real prompt may or may not
 appear on your phone), so the proof that matters is the result arriving. Look at the end of the log:
