@@ -9,6 +9,7 @@ use App\Models\WhatsAppUser;
 use App\Services\LedgerService;
 use App\Support\Money;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
@@ -87,31 +88,53 @@ class DailyReportTest extends TestCase
         $this->ledger->recordPayment($this->customer, 300, 'mpesa', 'RCPT000001', $delivery);
     }
 
+    /**
+     * The report is printed as one block of text, so read the whole output and look for each line in it
+     * (expectsOutputToContain pairs each expectation with a separate printed line).
+     */
+    private function reportFor(array $options): string
+    {
+        $this->assertSame(0, Artisan::call('report:daily', $options + ['--no-send' => true]));
+
+        return Artisan::output();
+    }
+
     public function test_the_report_adds_up_the_days_sales_payments_and_debts(): void
     {
-        $owed = $this->ledger->totalOutstanding();
+        $owed   = $this->ledger->totalOutstanding();
+        $output = $this->reportFor([]);
 
-        $this->artisan('report:daily', ['--no-send' => true])
-            ->expectsOutputToContain('Orders: 2 (1 delivery, 1 pickup)')
-            ->expectsOutputToContain('Sales: KES 1,600')
-            ->expectsOutputToContain('Cancelled: 1')
-            ->expectsOutputToContain('1. Beef Burger - 3 sold (KES 1,500)')
-            ->expectsOutputToContain('Payments received: KES 800 (Cash KES 500, M-Pesa KES 300)')
-            ->expectsOutputToContain('New customers: 2')
-            ->expectsOutputToContain('Owed by customers: ' . Money::format($owed))
-            ->expectsOutputToContain('Biggest debts: Amina ' . Money::format($owed))
-            ->assertExitCode(0);
+        foreach ([
+            'Orders: 2 (1 delivery, 1 pickup)',
+            'Sales: KES 1,600',
+            'Cancelled: 1',
+            '1. Beef Burger - 3 sold (KES 1,500)',
+            'Payments received: KES 800 (Cash KES 500, M-Pesa KES 300)',
+            'New customers: 2',
+            'Owed by customers: ' . Money::format($owed),
+            'Biggest debts: Amina ' . Money::format($owed),
+        ] as $expected) {
+            $this->assertStringContainsString($expected, $output);
+        }
 
         $this->assertGreaterThan(0, $owed);
     }
 
     public function test_a_day_with_no_activity_reports_zeros(): void
     {
-        $this->artisan('report:daily', ['--date' => '2020-01-15', '--no-send' => true])
-            ->expectsOutputToContain('Daily report - 15 Jan 2020')
-            ->expectsOutputToContain('Orders: 0 (0 delivery, 0 pickup)')
-            ->expectsOutputToContain('Sales: KES 0')
-            ->assertExitCode(0);
+        $output = $this->reportFor(['--date' => '2020-01-15']);
+
+        foreach ([
+            'Daily report - 15 Jan 2020',
+            'Orders: 0 (0 delivery, 0 pickup)',
+            'Sales: KES 0',
+            'Cancelled: 0',
+            'Payments received: KES 0',
+        ] as $expected) {
+            $this->assertStringContainsString($expected, $output);
+        }
+
+        $this->assertStringNotContainsString('Top sellers', $output);
     }
 
     public function test_no_send_only_prints(): void
