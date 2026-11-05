@@ -54,6 +54,16 @@ class StaffNotifier
         }
     }
 
+    /** Send a report to every staff member who has messaged the bot in the last 24 hours. Never throws. */
+    public function report(string $text): void
+    {
+        try {
+            $this->alert($text, 'daily-report');
+        } catch (Throwable $e) {
+            Log::error('Staff report failed: ' . $e->getMessage());
+        }
+    }
+
     private function alert(string $text, string $kind): void
     {
         foreach ($this->numbers() as $number) {

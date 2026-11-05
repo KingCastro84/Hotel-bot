@@ -20,6 +20,10 @@ return [
         explode(',', (string) env('RESTAURANT_STAFF_NUMBERS', ''))
     ))),
 
+    // The daily sales report is emailed here (needs working MAIL_* settings) and sent to staff on WhatsApp.
+    'report_email' => env('RESTAURANT_REPORT_EMAIL'),
+    'report_time'  => env('RESTAURANT_REPORT_TIME', '21:30'),
+
     // Estimated minutes shown after an order is placed.
     'eta_delivery_minutes' => (int) env('RESTAURANT_ETA_DELIVERY', 45),
     'eta_pickup_minutes'   => (int) env('RESTAURANT_ETA_PICKUP', 20),
